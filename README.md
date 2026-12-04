@@ -1,48 +1,185 @@
-# Laboratorio DevSecOps – SistemaVentas
+# DevSecOps Spring Boot Lab
 
-## 1. Preparación
-Ubuntu VM dedicada, Docker Engine + Compose, Git, curl, jq. Sin AWS. Desde la raíz del proyecto:
+Laboratorio integral de DevSecOps desarrollado durante el
+Modulo 4 de la Especialidad DevOps de Educomser.
 
-```bash
-docker compose build
-docker compose up -d
-bash scripts/smoke.sh
-```
+## Tecnologias
 
-Los dos servicios son ejemplos independientes, no el código original de clase. Java 25, Maven, Spring Boot, puertos 7070 y 7071. Los tests unitarios se ejecutan durante el build.
+- Java 25
+- Spring Boot 4.0.9
+- Maven y JUnit
+- Docker y Docker Compose
+- GitHub Actions
+- Trivy
+- SARIF
+- Conftest
+- Open Policy Agent (OPA)
+- Rego
+- Falco 0.45.2
+- Modern eBPF
+- Ubuntu WSL2
 
-## 2. Policy as Code
-```bash
-docker run --rm -v "$PWD:/project:ro" openpolicyagent/conftest:v0.71.1 test --parser dockerfile producto-service/Dockerfile pedido-service/Dockerfile
-```
-Prueba negativa: crea una copia temporal del Dockerfile sin USER y ejecuta Conftest sobre ella; debe fallar. No cambies el Dockerfile definitivo.
+## Arquitectura
 
-## 3. GitHub Actions
-Crea un repositorio vacío público (sin README) y ejecuta git init -b main, git add ., git commit -m 'DevSecOps lab', git remote add origin URL y git push -u origin main. Revisa Actions. El pipeline conserva los SARIF incluso si un gate falla. Para publicar el SARIF de filesystem en Security, configura la variable de repositorio ENABLE_CODE_SCANNING=true únicamente si Code Scanning está disponible. Los demás SARIF quedan descargables como artefactos. Un hallazgo HIGH/CRITICAL puede hacer fallar el pipeline legítimamente; no se garantiza un build verde. Los escaneos de imagen ignoran vulnerabilidades sin fix para reproducir la clase; filesystem e IaC no. Trivy no es un SAST completo.
+GitHub -> GitHub Actions -> Trivy Filesystem Scan
+-> Conftest -> Docker Build -> Trivy Image Scan
+-> Trivy IaC Scan -> SARIF -> Security Gates
+-> Integration Smoke Test
 
-## 4. Falco
-Usa una VM desechable, no un servidor de producción: Falco tiene privilegios elevados y acceso al socket del host. No montes ese socket en los microservicios. Valida primero:
-```bash
-docker run --rm --entrypoint /usr/bin/falco -v "$PWD/rules:/lab:ro" falcosecurity/falco:0.45.2 -V /lab/springboot-runtime.yaml
-bash scripts/falco.sh
-```
-En otra terminal ejecuta pruebas inocuas dentro de contenedores de laboratorio:
-```bash
-docker compose exec producto-service sh -c 'echo prueba'
-docker run --rm busybox wget --help
-docker run --rm busybox touch /etc/lab-falco-test
-docker run --rm busybox sh -c 'test -r /etc/passwd && head -c 1 /etc/passwd >/dev/null'
-```
-Espera alertas [LAB]. Para la regla del socket no montes el socket real ni intentes escapar: prueba opcional con socket ficticio, no se incluye una prueba automatizada para esa regla. Las reglas tienen alcance general a contenedores del host de laboratorio; no filtran exclusivamente Spring Boot. La lista de procesos permitidos se conserva como en clase, aunque no se utiliza. Puede haber alertas legítimas y solapamiento. Falco alerta, no bloquea.
+Runtime: Docker + Linux Kernel + Modern eBPF + Falco.
 
-## 5. Evidencias
-Capturas de endpoints, Conftest positivo/negativo, Actions y SARIF, alertas Falco. Anota versiones, hallazgos y correcciones. Los YAML son adaptaciones de las capturas, no transcripciones exactas. La ejecución de Docker, Maven, Conftest y Falco no fue comprobada en el entorno de generación.
+## Microservicios
 
-## 6. Limpieza
-Detén Falco con Ctrl+C en su terminal; docker compose down. No es necesario borrar volúmenes ni imágenes ajenas.
+| Servicio | Puerto | Endpoint |
+|---|---|---|
+| producto-service | 7070 | /api/productos |
+| pedido-service | 7071 | /api/pedidos |
 
-## Referencias
-- https://github.com/aquasecurity/trivy-action
-- https://falco.org/docs/setup/container/
-- https://falco.org/docs/reference/rules/supported-fields/
-- https://github.com/open-policy-agent/conftest
+## Ejecucion local
+
+    docker compose build
+    docker compose up -d
+    docker compose ps
+
+## Pruebas funcionales
+
+    curl http://localhost:7070/api/productos
+    curl http://localhost:7071/api/pedidos
+    curl http://localhost:7070/actuator/health
+    curl http://localhost:7071/actuator/health
+    bash scripts/smoke.sh
+
+## Container Hardening
+
+- Docker Multi-stage Builds.
+- Ejecucion con UID 10001, usuario no root.
+- Eliminacion de capacidades Linux.
+- no-new-privileges.
+- Puertos publicados en loopback.
+
+## Policy as Code
+
+Conftest evalua los Dockerfiles mediante politicas Rego.
+
+    docker run --rm \
+      -v "$PWD:/project:ro" \
+      -w /project \
+      openpolicyagent/conftest:v0.71.1 \
+      test --parser dockerfile \
+      producto-service/Dockerfile \
+      pedido-service/Dockerfile
+
+Politicas implementadas:
+
+- Declarar USER en la etapa final.
+- Prohibir la ejecucion como root.
+- Prohibir ADD.
+- Prohibir la etiqueta latest explicita.
+
+Resultados verificados:
+
+- Prueba positiva: 8 tests, 8 passed.
+- Prueba negativa: 4 tests, 3 failures.
+- Exit code 1 ante incumplimiento de politicas.
+
+## DevSecOps CI/CD
+
+El pipeline de GitHub Actions incorpora:
+
+1. Trivy Filesystem Scan.
+2. Validacion de Dockerfiles con Conftest.
+3. Compilacion y pruebas Maven.
+4. Construccion de imagenes Docker.
+5. Escaneo de vulnerabilidades de ambas imagenes.
+6. Escaneo de configuraciones IaC.
+7. Generacion de reportes SARIF.
+8. Security Gates HIGH y CRITICAL.
+9. Smoke Testing.
+10. Cleanup.
+
+## Vulnerability Remediation
+
+La primera ejecucion del pipeline fallo debido a
+vulnerabilidades detectadas en las dependencias Java.
+
+Se actualizaron ambos microservicios de Spring Boot
+3.5.16 a Spring Boot 4.0.9.
+
+Resultados:
+
+- Pipeline inicial: Failure.
+- Pipeline corregido: Success.
+- Security Gates conservados.
+- Pruebas unitarias conservadas.
+
+## Runtime Security con Falco
+
+Validado experimentalmente en Ubuntu WSL2 con
+kernel 6.18.33.2 y soporte BTF.
+
+Iniciar Falco:
+
+    bash scripts/falco.sh
+
+Reglas personalizadas:
+
+| Regla | Prioridad | Estado |
+|---|---|---|
+| Shell dentro del contenedor | CRITICAL | Validada |
+| Procesos sospechosos | WARNING | Validada |
+| Escritura en /etc | ERROR | Validada |
+| Acceso al Docker Socket | CRITICAL | Validada |
+| Lectura de archivos sensibles | ERROR | Validada |
+
+Las cinco reglas generaron alertas reales.
+
+La prueba del Docker Socket se realizo utilizando
+un socket ficticio dentro de un contenedor aislado.
+
+No se monto el socket Docker real en Falco ni en
+los microservicios durante estas pruebas.
+
+## Evidencias
+
+Consultar evidence/falco-summary.txt para revisar
+el resumen de alertas registradas.
+
+## Troubleshooting
+
+Durante el laboratorio se identifico un conflicto
+de puertos con procesos Java de otro proyecto.
+
+Herramientas utilizadas:
+
+- curl
+- ss
+- ps
+- grep
+- docker logs
+- kill
+- docker compose
+
+Tambien se corrigieron errores de compilacion
+causados por pruebas unitarias desactualizadas.
+
+## Limitaciones
+
+- Falco monitoriza todos los contenedores visibles.
+- Las alertas pueden corresponder a actividad legitima.
+- Las capacidades de Falco siguen siendo sensibles.
+- El pipeline exitoso no implica ausencia absoluta
+  de vulnerabilidades.
+- La compatibilidad con WSL2 puede variar.
+- GitHub Code Scanning es opcional.
+
+## Limpieza
+
+    docker compose down
+
+## Estado
+
+Laboratorio funcional y validado experimentalmente.
+
+Educomser - Especialidad DevOps
+Modulo 4: Monitoreo y Seguridad
+Diciembre de 2026

@@ -1,9 +1,7 @@
 - macro: lab_container
   condition: container.id != host
 - macro: lab_spawned_process
-  condition: evt.type in (execve, execveat) and evt.dir=< and evt.rawres>=0
-- list: procesos_permitidos
-  items: [java, java.bin, java.exe, /usr/bin/java]
+  condition: evt.type in (execve, execveat) and evt.rawres>=0
 - rule: Shell_dentro_del_Contenedor
   desc: Detecta shells dentro de contenedores
   condition: lab_spawned_process and lab_container and proc.name in (sh, bash, ash, zsh)
