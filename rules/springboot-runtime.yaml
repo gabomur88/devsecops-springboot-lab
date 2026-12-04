@@ -1,0 +1,38 @@
+- macro: lab_container
+  condition: container.id != host
+- macro: lab_spawned_process
+  condition: evt.type in (execve, execveat) and evt.dir=< and evt.rawres>=0
+- list: procesos_permitidos
+  items: [java, java.bin, java.exe, /usr/bin/java]
+- rule: Shell_dentro_del_Contenedor
+  desc: Detecta shells dentro de contenedores
+  condition: lab_spawned_process and lab_container and proc.name in (sh, bash, ash, zsh)
+  output: "[LAB] Shell container=%container.id process=%proc.name"
+  priority: CRITICAL
+  tags: [contenedor, proceso, seguridad]
+- rule: Procesos_Sospechosos_En_Contenedor_SpringBoot
+  desc: Detecta herramientas ajenas al runtime Java
+  condition: lab_spawned_process and lab_container and proc.name in (curl, wget, nc, netcat, nmap, telnet, python, perl, ruby, sh, tcpdump)
+  output: "[LAB] Proceso sospechoso container=%container.id process=%proc.name"
+  priority: WARNING
+  tags: [contenedor, runtime, ataque]
+- rule: Escritura_en_etc_del_Contenedor
+  desc: Detecta aperturas para escritura en etc
+  condition: lab_container and evt.type in (open, openat, openat2, creat) and evt.is_open_write=true and fd.name startswith /etc/
+  output: "[LAB] Escritura etc container=%container.id file=%fd.name"
+  priority: ERROR
+  tags: [contenedor, filesystem, escalado_privilegios]
+- rule: Acceso_a_Docker_Socket_En_Contenedor
+  desc: Detecta conexiones al socket Docker
+  condition: lab_container and evt.type=connect and (fd.name contains /var/run/docker.sock or fd.name contains /run/docker.sock)
+  output: "[LAB] Socket Docker container=%container.id fd=%fd.name"
+  priority: CRITICAL
+  tags: [contenedor, escalado_privilegios, escape]
+- rule: Lectura_de_Archivos_Sensibles_En_Contenedor
+  desc: Detecta aperturas para lectura de rutas sensibles
+  condition: >
+    lab_container and evt.type in (open, openat, openat2) and evt.is_open_read=true and
+    (fd.name in (/etc/shadow, /etc/passwd, /root/.ssh/id_rsa) or fd.name startswith /run/secrets/ or fd.name startswith /var/run/secrets/)
+  output: "[LAB] Archivo sensible container=%container.id file=%fd.name"
+  priority: ERROR
+  tags: [contenedor, filesystem, seguridad]

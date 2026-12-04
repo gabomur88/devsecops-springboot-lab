@@ -1,0 +1,81 @@
+name: DevSecOps CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy Filesystem Scan (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          format: sarif
+          output: trivy-fs.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          exit-code: '1'
+      - name: Conftest Dockerfiles
+        if: '!cancelled()'
+        run: docker run --rm -v "$PWD:/project:ro" -w /project openpolicyagent/conftest:v0.71.1 test --parser dockerfile producto-service/Dockerfile pedido-service/Dockerfile
+      - name: Build and test
+        if: '!cancelled()'
+        id: images
+        run: docker compose build
+      - name: Trivy producto
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: producto-service:v1
+          format: sarif
+          output: trivy-producto.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Trivy pedido
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: pedido-service:v1
+          format: sarif
+          output: trivy-pedido.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Trivy IaC
+        if: '!cancelled()'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-iac.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          exit-code: '1'
+      - name: Upload SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: '*.sarif'
+      - name: GitHub Security
+        if: always() && github.event_name != 'pull_request' && vars.ENABLE_CODE_SCANNING == 'true'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-fs.sarif
+      - name: Integration smoke test
+        run: |
+          docker compose up -d
+          bash scripts/smoke.sh
+      - name: Cleanup
+        if: always()
+        run: docker compose down

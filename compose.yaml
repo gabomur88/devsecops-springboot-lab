@@ -1,0 +1,13 @@
+services:
+  producto-service:
+    build: ./producto-service
+    image: producto-service:v1
+    ports: ["127.0.0.1:7070:7070"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+  pedido-service:
+    build: ./pedido-service
+    image: pedido-service:v1
+    ports: ["127.0.0.1:7071:7071"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
