@@ -79,3 +79,36 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker compose down
+
+
+      # ==========================================
+      # FALCO - Runtime Security Validation
+      # ==========================================
+
+      - name: Pull Falco Docker Image
+        run: docker pull falcosecurity/falco:0.45.2
+
+      - name: List Falco Fields
+        run: |
+          docker run --rm \
+            --entrypoint /usr/bin/falco \
+            falcosecurity/falco:0.45.2 \
+            --list
+
+      - name: Validate Falco Custom Rules
+        run: |
+          docker run --rm \
+            --entrypoint /usr/bin/falco \
+            -v "$GITHUB_WORKSPACE/rules:/rules:ro" \
+            falcosecurity/falco:0.45.2 \
+            --validate /rules/springboot-runtime.yaml
+
+      - name: Falco Dry Run
+        run: |
+          docker run --rm \
+            --entrypoint /usr/bin/falco \
+            -v "$GITHUB_WORKSPACE/rules:/rules:ro" \
+            falcosecurity/falco:0.45.2 \
+            --dry-run \
+            -o priority=notice \
+            -r /rules/springboot-runtime.yaml
